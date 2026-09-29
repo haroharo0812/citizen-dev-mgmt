@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CitizenDevMgmt.App/CitizenDevMgmt.App.csproj" />
+    <Project Path="src/CitizenDevMgmt.Core/CitizenDevMgmt.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CitizenDevMgmt.Tests/CitizenDevMgmt.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/CitizenDevMgmt.UiSmoke/CitizenDevMgmt.UiSmoke.csproj" />
+  </Folder>
+</Solution>
