@@ -1,0 +1,2478 @@
+{
+ "system": "市民開発アプリ管理システム",
+ "doc": "システム仕様書",
+ "subtitle": "市民開発アプリの開発タスク・チャット・アプリ台帳を SQL Server で管理する Windows Forms アプリケーションの仕様",
+ "out": "../システム仕様書.pdf",
+ "cover": [
+  [
+   "版数",
+   "第 1.0 版"
+  ],
+  [
+   "発行日",
+   "2026-10-25"
+  ],
+  [
+   "対象",
+   "市民開発アプリ管理システム (CitizenDevMgmt.App / CitizenDevMgmt.Core、.NET 10)"
+  ],
+  [
+   "動作環境",
+   "Windows 10 / 11、.NET 10、SQL Server 2019 以降 (2022 Express で確認)"
+  ]
+ ],
+ "history": [
+  [
+   "第 1.0 版",
+   "2026-10-25",
+   "初版"
+  ]
+ ],
+ "chapters": [
+  {
+   "title": "システム概要",
+   "sections": [
+    {
+     "title": "目的",
+     "blocks": [
+      {
+       "p": "現場部門が内製した市民開発アプリは、作った本人以外に状況が見えにくい。本システムは市民開発アプリの開発タスクを1か所で管理し、推進事務局と現場が同じ画面で進捗・日程・課題 (チャット) を共有できるようにする。"
+      }
+     ]
+    },
+    {
+     "title": "対象業務と利用者",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "役割コード",
+         "名称",
+         "想定利用者",
+         "権限"
+        ],
+        "rows": [
+         [
+          "ADMIN",
+          "システム管理者",
+          "情報システム部",
+          "全機能"
+         ],
+         [
+          "PM",
+          "推進事務局",
+          "内製化推進の担当者",
+          "タスク・アプリ・マスタの保守、他人のチャット投稿の削除"
+         ],
+         [
+          "DEV",
+          "市民開発者",
+          "現場の開発担当",
+          "タスク・アプリの登録・編集、チャット"
+         ],
+         [
+          "REVIEWER",
+          "レビュア",
+          "情報システム部・経理など",
+          "タスク・アプリの登録・編集、チャット"
+         ],
+         [
+          "VIEWER",
+          "閲覧のみ",
+          "一般社員",
+          "参照のみ (更新・投稿不可)"
+         ]
+        ],
+        "widths": [
+         "24mm",
+         "28mm",
+         "45mm",
+         "83mm"
+        ]
+       }
+      },
+      {
+       "p": "権限判定は UserAccount.CanEdit (ADMIN/PM/DEV/REVIEWER) と CanManageMaster (ADMIN/PM) で行い、サービス層と画面の両方で確認する。"
+      }
+     ]
+    },
+    {
+     "title": "範囲",
+     "blocks": [
+      {
+       "h3": "対象"
+      },
+      {
+       "ul": [
+        "タスク (WBS 親子2階層) の登録・更新・論理削除、目的別カテゴリによる分類",
+        "ガントチャート・月別開発状況・ダッシュボードの集計表示",
+        "タスクごとのチャット (投稿・編集・削除・既読管理・状態変更の自動投稿)",
+        "タスク依存関係、変更履歴 (監査ログ)",
+        "市民開発アプリ台帳、マスタ (カテゴリ・利用者) 保守",
+        "一覧の CSV 出力"
+       ]
+      },
+      {
+       "h3": "対象外 (コードで確認できた未実装事項)"
+      },
+      {
+       "ul": [
+        "チャットの添付ファイル・メンション・メール/Teams 通知 (t_task_comment.parent_comment_id の返信は画面から使用していない)",
+        "ガントチャートのドラッグによる日程変更",
+        "画面からのパスワード変更 (AuthService.ChangePassword は実装済みだが呼び出す画面がない)",
+        "部署マスタの画面保守 (参照のみで、データは 02_seed_master.sql で投入)",
+        "状態・プラットフォームの画面保守"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "前提",
+     "blocks": [
+      {
+       "ul": [
+        "SQL Server (既定 .\\SQLEXPRESS) に CitizenDevMgmtDb が作成済みで、Windows 認証で接続できること。",
+        "Web 版 (citizen-dev-mgmt-web) と同じデータベースを共有する。どちらで更新しても他方に反映される。",
+        "基準日 (本日) は PC の日付 (AppServices.TodayProvider) を使う。DB ビューの遅延日数は SQL Server の GETDATE() を使う。"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "システム構成",
+   "sections": [
+    {
+     "title": "構成図",
+     "blocks": [
+      {
+       "diagram": "<svg xmlns='http://www.w3.org/2000/svg' width='640' height='330' font-family='Yu Gothic UI, Meiryo' font-size='12'>\n<rect x='20' y='15' width='600' height='110' rx='6' fill='#eef5f1' stroke='#1b7a5a'/>\n<text x='35' y='37' font-weight='bold'>CitizenDevMgmt.App (Windows Forms, net10.0-windows)</text>\n<rect x='40' y='50' width='170' height='60' rx='4' fill='#fff' stroke='#7b8794'/><text x='125' y='75' text-anchor='middle'>Forms</text><text x='125' y='94' text-anchor='middle' font-size='10'>ログイン/メイン/タスク詳細ほか</text>\n<rect x='235' y='50' width='170' height='60' rx='4' fill='#fff' stroke='#7b8794'/><text x='320' y='75' text-anchor='middle'>Views (6画面)</text><text x='320' y='94' text-anchor='middle' font-size='10'>UserControl</text>\n<rect x='430' y='50' width='170' height='60' rx='4' fill='#fff' stroke='#7b8794'/><text x='515' y='75' text-anchor='middle'>Controls</text><text x='515' y='94' text-anchor='middle' font-size='10'>ガント・チャット・グラフ</text>\n<line x1='320' y1='125' x2='320' y2='150' stroke='#52606d'/><text x='330' y='142' font-size='10'>AppServices (サービス組み立て・ログイン利用者・基準日)</text>\n<rect x='20' y='150' width='600' height='100' rx='6' fill='#eef5f1' stroke='#1b7a5a'/>\n<text x='35' y='172' font-weight='bold'>CitizenDevMgmt.Core (net10.0, 画面に依存しない)</text>\n<rect x='40' y='183' width='170' height='55' rx='4' fill='#fff' stroke='#7b8794'/><text x='125' y='205' text-anchor='middle'>Services</text><text x='125' y='223' text-anchor='middle' font-size='10'>入力チェック/集計/認証</text>\n<rect x='235' y='183' width='170' height='55' rx='4' fill='#fff' stroke='#7b8794'/><text x='320' y='205' text-anchor='middle'>Repositories</text><text x='320' y='223' text-anchor='middle' font-size='10'>パラメータ化 SQL</text>\n<rect x='430' y='183' width='170' height='55' rx='4' fill='#fff' stroke='#7b8794'/><text x='515' y='205' text-anchor='middle'>Data / Models</text><text x='515' y='223' text-anchor='middle' font-size='10'>設定・SQL 実行・エンティティ</text>\n<line x1='320' y1='250' x2='320' y2='275' stroke='#52606d'/><text x='330' y='267' font-size='10'>Microsoft.Data.SqlClient 7.1.0 (Windows 認証)</text>\n<rect x='170' y='275' width='300' height='45' rx='6' fill='#fff8e1' stroke='#b58b00'/><text x='320' y='295' text-anchor='middle'>SQL Server / CitizenDevMgmtDb</text><text x='320' y='311' text-anchor='middle' font-size='10'>Web 版と共有</text>\n</svg>",
+       "cap": "システム構成",
+       "desc": "クライアント／サーバーの2層構成。画面 (App) から業務ロジックとデータアクセス (Core) を呼び、Core が SQL Server に直接接続する。"
+      }
+     ]
+    },
+    {
+     "title": "技術スタックと版",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "区分",
+         "製品・ライブラリ",
+         "版・備考"
+        ],
+        "rows": [
+         [
+          "言語・実行環境",
+          "C# / .NET",
+          "TargetFramework net10.0-windows (App) / net10.0 (Core)、LangVersion latest、Nullable 有効"
+         ],
+         [
+          "画面",
+          "Windows Forms",
+          "デザイナーファイルなし (コードのみ)。既定フォント Yu Gothic UI 9pt、PerMonitorV2"
+         ],
+         [
+          "データアクセス",
+          "Microsoft.Data.SqlClient",
+          "7.1.0 (ORM なし)"
+         ],
+         [
+          "脆弱性対策",
+          "System.Security.Cryptography.Pkcs",
+          "10.0.13 を直接参照し推移依存を上書き"
+         ],
+         [
+          "DB",
+          "SQL Server",
+          "2019 以降、照合順序 Japanese_CI_AS、復旧モデル SIMPLE、AUTO_CLOSE OFF"
+         ],
+         [
+          "テスト",
+          "xUnit 2.9.3 / Microsoft.NET.Test.Sdk 17.14.1 / coverlet.collector 6.0.4",
+          "xunit.runner.visualstudio 3.1.4"
+         ]
+        ],
+        "widths": [
+         "30mm",
+         "60mm",
+         "90mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "ソリューション・フォルダー構成",
+     "blocks": [
+      {
+       "code": "citizen-dev-mgmt\n├─ CitizenDevMgmt.slnx              ソリューション (src / tests / tools)\n├─ db/   01_schema.sql 02_seed_master.sql 03_seed_demo.sql\n├─ build/ setup-database.ps1 normalize-sql-encoding.ps1 screenshots/\n├─ docs/ 設計書.md (本書と機能説明書)\n├─ src/CitizenDevMgmt.Core/   Data / Models / Repositories / Services\n├─ src/CitizenDevMgmt.App/    Forms / Views / Controls / UiTheme.cs / Program.cs / appsettings.json\n├─ tests/CitizenDevMgmt.Tests/  単体テスト + Database/ (DB 結合)\n└─ tools/CitizenDevMgmt.UiSmoke/ 全画面を描画して PNG 保存する検証ツール"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "機能仕様",
+   "sections": [
+    {
+     "title": "機能一覧",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "ID",
+         "機能",
+         "実装",
+         "入力",
+         "処理",
+         "出力"
+        ],
+        "rows": [
+         [
+          "F-01",
+          "ログイン認証",
+          "AuthService.Authenticate",
+          "ログインID・パスワード",
+          "SHA-256(ソルト+パスワード) を UTF-16LE で計算し固定時間比較。無効利用者は拒否",
+          "ログイン利用者 / エラーメッセージ"
+         ],
+         [
+          "F-02",
+          "ダッシュボード集計",
+          "ReportRepository.GetDashboardSummary ほか",
+          "ログイン利用者・基準日",
+          "KPI を1本の SQL で集計、カテゴリ別件数、要対応タスク、直近チャット12件、アプリ稼働状態別件数",
+          "KPI タイル・グラフ・一覧"
+         ],
+         [
+          "F-03",
+          "タスク検索",
+          "TaskRepository.Search",
+          "検索条件 (TaskSearchCondition)",
+          "v_task_list に条件を AND で付けたパラメータ化 SQL。未読件数を付ける",
+          "タスク一覧"
+         ],
+         [
+          "F-04",
+          "タスク登録・更新",
+          "TaskService.Save",
+          "タスク・利用者・基準日",
+          "正規化→入力チェック→権限・コード重複・親子の検査→INSERT/UPDATE→履歴→状態変更の自動投稿→親の再集計",
+          "保存結果 (警告を含む)"
+         ],
+         [
+          "F-05",
+          "タスク削除",
+          "TaskService.Delete",
+          "タスクID",
+          "権限・子タスク有無を検査し論理削除、履歴 DELETE、親の再集計",
+          "結果メッセージ"
+         ],
+         [
+          "F-06",
+          "進捗率のみ更新",
+          "TaskService.UpdateProgress",
+          "タスクID・進捗率",
+          "0〜100 を検査して更新し履歴を記録 (画面からは未使用)",
+          "結果"
+         ],
+         [
+          "F-07",
+          "タスクコード採番",
+          "TaskRepository.GenerateTaskCode",
+          "なし",
+          "TSK-数字 の最大値+1 を TSK-0000 形式で返す",
+          "タスクコード"
+         ],
+         [
+          "F-08",
+          "依存関係の追加・削除",
+          "TaskService.AddDependency / RemoveDependency",
+          "先行・後続・種別・ラグ",
+          "権限・自己参照・重複 (向きを問わない)・循環を検査して登録",
+          "結果"
+         ],
+         [
+          "F-09",
+          "変更履歴",
+          "HistoryRepository",
+          "タスクID",
+          "項目単位の前後値を記録・新しい順に取得",
+          "履歴一覧"
+         ],
+         [
+          "F-10",
+          "チャット",
+          "CommentService",
+          "タスク・本文",
+          "取得時に未読判定、投稿・編集・論理削除・既読化",
+          "投稿一覧・結果"
+         ],
+         [
+          "F-11",
+          "ガントチャート",
+          "GanttLayout / GanttChartControl",
+          "タスク・依存・表示単位・基準日",
+          "行の並び・表示範囲・座標を計算し自前描画。日程矛盾を検出",
+          "ガント表示"
+         ],
+         [
+          "F-12",
+          "月別開発状況",
+          "MonthlyReportBuilder",
+          "対象年のタスク・リリース件数",
+          "月別の件数・工数・カテゴリ×月を計算",
+          "グラフ・表"
+         ],
+         [
+          "F-13",
+          "アプリ台帳",
+          "AppRepository",
+          "検索条件・アプリ",
+          "検索・取得・採番 (APP-000)・登録更新",
+          "台帳一覧"
+         ],
+         [
+          "F-14",
+          "マスタ保守",
+          "MasterRepository",
+          "カテゴリ・利用者",
+          "登録・更新、使用件数の確認、新規利用者の初期パスワード設定",
+          "マスタ一覧"
+         ],
+         [
+          "F-15",
+          "CSV 出力",
+          "CsvExporter",
+          "一覧データ",
+          "列定義に従い UTF-8 BOM 付き CSV を生成",
+          "CSV ファイル"
+         ],
+         [
+          "F-16",
+          "設定読み込み・接続確認",
+          "AppConfig.Load / SqlDatabase.TryConnect",
+          "環境変数・appsettings.json",
+          "接続文字列等を読み、SELECT 1 で接続確認",
+          "設定 / エラー表示"
+         ]
+        ],
+        "widths": [
+         "12mm",
+         "24mm",
+         "36mm",
+         "30mm",
+         "52mm",
+         "26mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "タスク登録・更新 (F-04) の処理",
+     "blocks": [
+      {
+       "ul": [
+        "入力: 画面の全項目、ログイン利用者、基準日。",
+        "1. 状態の区分を求め、TaskValidator.Normalize で値を補正する (7章)。",
+        "2. TaskValidator.Validate で検査する。子タスクを持つタスクは予定日の必須を外す。",
+        "3. 閲覧のみの利用者はエラー。タスクコードが空なら採番、重複ならエラー。子タスクを持つタスクに親を設定するとエラー。",
+        "4. 新規は INSERT し、履歴に INSERT (新値「コード 件名」) を記録、親を再集計する。",
+        "5. 更新は row_version 付きで UPDATE し、影響0件なら ConcurrencyConflictException (更新の競合)。変更項目ごとに履歴を記録し、状態が変われば is_system=1 の投稿を追加、旧親と新親を再集計する。",
+        "出力: 成功/失敗、タスクID、メッセージ (更新は「（n項目）」)、警告一覧。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "チャット (F-10) の処理",
+     "blocks": [
+      {
+       "ul": [
+        "取得: 投稿を posted_at 順に読み、自分以外の投稿で last_read_comment_id より新しいもの (既読記録がなければ全件) を未読とする。画面表示後に既読化する。",
+        "投稿: タスク未保存・空文字・4000文字超・閲覧のみの利用者はエラー。投稿後に自分の既読位置を更新する。",
+        "編集: システム投稿は不可、自分の投稿のみ。is_edited=1 と updated_at を設定。",
+        "削除: 本人または CanManageMaster の利用者のみ。is_deleted=1 の論理削除。",
+        "自動更新: ChatRefreshSeconds (既定30秒) ごとに最新投稿IDを比べ、変わっていれば再描画する。失敗は無視する。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "マスタ保守 (F-14) の処理",
+     "blocks": [
+      {
+       "ul": [
+        "カテゴリ: コード・名称必須。使用中 (タスク+アプリの件数>0) のカテゴリは無効化不可。保存後にマスタのキャッシュを破棄する。",
+        "利用者: ログインID・氏名必須、新規時は ID の重複不可。新規作成時にソルト S_ログインID と初期パスワードのハッシュを設定する。ログインID は更新時に変更できない。"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "画面仕様",
+   "sections": [
+    {
+     "title": "画面一覧",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "画面ID",
+         "クラス (ファイル)",
+         "役割"
+        ],
+        "rows": [
+         [
+          "SC-01",
+          "LoginForm (Forms/LoginForm.cs)",
+          "ログイン"
+         ],
+         [
+          "SC-02",
+          "MainForm (Forms/MainForm.cs)",
+          "ヘッダー・ナビゲーション・状態バー、View の切り替え、F5 再読み込み"
+         ],
+         [
+          "SC-03",
+          "DashboardView (Views/DashboardView.cs)",
+          "ダッシュボード"
+         ],
+         [
+          "SC-04",
+          "TaskListView (Views/TaskListView.cs)",
+          "タスク一覧"
+         ],
+         [
+          "SC-05",
+          "GanttView + GanttChartControl",
+          "ガントチャート"
+         ],
+         [
+          "SC-06",
+          "MonthlyView + MonthlyBarChart",
+          "月別開発状況"
+         ],
+         [
+          "SC-07",
+          "AppLedgerView (Views/AppLedgerView.cs)",
+          "アプリ台帳"
+         ],
+         [
+          "SC-08",
+          "MasterView (Views/MasterView.cs)",
+          "マスタ管理 (4タブ)"
+         ],
+         [
+          "SC-09",
+          "TaskEditForm + ChatPanel (Forms/TaskEditForm.cs, Controls/ChatPanel.cs)",
+          "タスクの詳細・新規登録"
+         ],
+         [
+          "SC-10",
+          "SelectTaskDialog (Forms/TaskEditForm.cs)",
+          "先行タスクの選択"
+         ],
+         [
+          "SC-11",
+          "TextInputDialog (Controls/ChatPanel.cs)",
+          "投稿の編集"
+         ],
+         [
+          "SC-12",
+          "AppEditForm (Forms/AppEditForm.cs)",
+          "アプリの登録・編集"
+         ],
+         [
+          "SC-13",
+          "CategoryEditForm (Forms/MasterEditForms.cs)",
+          "目的別カテゴリの登録・編集"
+         ],
+         [
+          "SC-14",
+          "UserEditForm (Forms/MasterEditForms.cs)",
+          "利用者の登録・編集"
+         ]
+        ],
+        "widths": [
+         "16mm",
+         "84mm",
+         "80mm"
+        ]
+       }
+      },
+      {
+       "p": "共通部品: WorkspaceView (View の基底。ViewTitle・ReloadData・他画面の再読み込み予約)、UiTheme (色・フォント・カード・ボタン・グリッドの体裁)、KpiTile・CategoryBarChart・MonthlyBarChart (自前描画のグラフ)。"
+      }
+     ]
+    },
+    {
+     "title": "画面遷移",
+     "blocks": [
+      {
+       "ul": [
+        "Program → (設定読込・接続確認) → SC-01 → OK なら SC-02 (初期表示 SC-03)。",
+        "SC-02 のナビゲーションで SC-03〜SC-08 を切り替える (各 View は初回表示時に生成してキャッシュ)。",
+        "SC-03 / SC-04 / SC-05 / SC-07 → SC-09 (モーダル)。SC-09 → SC-10、チャットの右クリック → SC-11。",
+        "SC-07 → SC-12、「タスクを追加」→ SC-09 (新規)。SC-08 → SC-13 / SC-14。",
+        "モーダル画面でデータを変えた場合は呼び出し元を再読み込みし、他の View に再読み込みを予約する。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "入力項目の検証規則",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "画面",
+         "項目",
+         "規則"
+        ],
+        "rows": [
+         [
+          "SC-09",
+          "タスクコード",
+          "必須、20文字以内、重複不可 (空なら採番)"
+         ],
+         [
+          "SC-09",
+          "件名",
+          "必須、120文字以内"
+         ],
+         [
+          "SC-09",
+          "目的別カテゴリ / 状態",
+          "必須"
+         ],
+         [
+          "SC-09",
+          "優先度",
+          "1〜3"
+         ],
+         [
+          "SC-09",
+          "予定開始日・終了日",
+          "子タスクを持たない場合は必須、開始≦終了"
+         ],
+         [
+          "SC-09",
+          "実績開始日・終了日",
+          "開始≦終了。完了状態では実績終了日が必須 (保存時に補完)"
+         ],
+         [
+          "SC-09",
+          "進捗率",
+          "0〜100"
+         ],
+         [
+          "SC-09",
+          "工数",
+          "0以上 (入力欄は 0〜9999)"
+         ],
+         [
+          "SC-09",
+          "マイルストーン",
+          "予定開始日＝予定終了日"
+         ],
+         [
+          "SC-09",
+          "親タスク",
+          "自分自身は不可。子を持つタスクには親を設定できない"
+         ],
+         [
+          "SC-09 チャット",
+          "本文",
+          "空不可、4000文字以内"
+         ],
+         [
+          "SC-12",
+          "アプリコード / アプリ名",
+          "必須、コードは重複不可"
+         ],
+         [
+          "SC-12",
+          "次回棚卸日",
+          "リリース日以降"
+         ],
+         [
+          "SC-13",
+          "カテゴリコード / 名称",
+          "必須。使用中は無効化不可。色は #RRGGBB (DB の CHECK 制約)"
+         ],
+         [
+          "SC-14",
+          "ログインID / 氏名",
+          "必須、新規時の ID 重複不可"
+         ]
+        ],
+        "widths": [
+         "28mm",
+         "40mm",
+         "112mm"
+        ]
+       }
+      },
+      {
+       "h3": "警告 (保存は可能)"
+      },
+      {
+       "ul": [
+        "完了: 実績開始日が未入力 / 進捗を100%として保存する。",
+        "進行中: 実績開始日が未入力 / 進捗0% / 実績終了日が入力済み。",
+        "未着手: 進捗率や実績開始日が入力済み。",
+        "共通: 実績工数が予定工数の1.5倍を超える。"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "データ仕様",
+   "sections": [
+    {
+     "title": "テーブル定義",
+     "blocks": [
+      {
+       "p": "データベースは CitizenDevMgmtDb (db/01_schema.sql で作成、照合順序 Japanese_CI_AS)。テーブル 11、ビュー 3。以下に全テーブルの全列を示す (キー列の PK は主キー、UQ は一意制約、FK は外部キー)。"
+      },
+      {
+       "h3": "m_department (部署マスタ)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "department_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "部署ID"
+         ],
+         [
+          "department_code",
+          "nvarchar(20)",
+          "×",
+          "UQ",
+          "部署コード (D010 等)"
+         ],
+         [
+          "department_name",
+          "nvarchar(60)",
+          "×",
+          "",
+          "部署名"
+         ],
+         [
+          "display_order",
+          "int",
+          "×",
+          "既定 100",
+          "表示順"
+         ],
+         [
+          "is_active",
+          "bit",
+          "×",
+          "既定 1",
+          "有効"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "m_user (利用者マスタ)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "user_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "利用者ID"
+         ],
+         [
+          "login_id",
+          "nvarchar(40)",
+          "×",
+          "UQ",
+          "ログインID"
+         ],
+         [
+          "user_name",
+          "nvarchar(60)",
+          "×",
+          "",
+          "氏名"
+         ],
+         [
+          "department_id",
+          "int",
+          "○",
+          "FK→m_department",
+          "所属部署"
+         ],
+         [
+          "email",
+          "nvarchar(120)",
+          "○",
+          "",
+          "メールアドレス"
+         ],
+         [
+          "role_code",
+          "nvarchar(10)",
+          "×",
+          "既定 DEV / CHECK",
+          "役割 ADMIN / PM / DEV / REVIEWER / VIEWER"
+         ],
+         [
+          "password_hash",
+          "nvarchar(200)",
+          "○",
+          "",
+          "SHA-256(ソルト+パスワード) の16進文字列"
+         ],
+         [
+          "password_salt",
+          "nvarchar(60)",
+          "○",
+          "",
+          "ソルト (S_ + ログインID)"
+         ],
+         [
+          "is_active",
+          "bit",
+          "×",
+          "既定 1",
+          "有効 (無効はログイン不可)"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "m_category (目的別カテゴリマスタ)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "category_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "カテゴリID"
+         ],
+         [
+          "category_code",
+          "nvarchar(20)",
+          "×",
+          "UQ",
+          "カテゴリコード"
+         ],
+         [
+          "category_name",
+          "nvarchar(60)",
+          "×",
+          "",
+          "カテゴリ名"
+         ],
+         [
+          "purpose_note",
+          "nvarchar(200)",
+          "○",
+          "",
+          "どういう目的のタスクを分類するかの説明"
+         ],
+         [
+          "color_hex",
+          "nvarchar(7)",
+          "×",
+          "既定 #4A7EBB / CHECK",
+          "表示色 (#RRGGBB)"
+         ],
+         [
+          "display_order",
+          "int",
+          "×",
+          "既定 100",
+          "表示順"
+         ],
+         [
+          "is_active",
+          "bit",
+          "×",
+          "既定 1",
+          "有効"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "m_platform (開発プラットフォームマスタ)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "platform_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "プラットフォームID"
+         ],
+         [
+          "platform_code",
+          "nvarchar(20)",
+          "×",
+          "UQ",
+          "コード"
+         ],
+         [
+          "platform_name",
+          "nvarchar(60)",
+          "×",
+          "",
+          "名称"
+         ],
+         [
+          "vendor_name",
+          "nvarchar(60)",
+          "○",
+          "",
+          "提供元"
+         ],
+         [
+          "display_order",
+          "int",
+          "×",
+          "既定 100",
+          "表示順"
+         ],
+         [
+          "is_active",
+          "bit",
+          "×",
+          "既定 1",
+          "有効"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "m_status (タスク状態マスタ)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "status_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "状態ID"
+         ],
+         [
+          "status_code",
+          "nvarchar(20)",
+          "×",
+          "UQ",
+          "状態コード"
+         ],
+         [
+          "status_name",
+          "nvarchar(40)",
+          "×",
+          "",
+          "状態名"
+         ],
+         [
+          "status_kind",
+          "nvarchar(12)",
+          "×",
+          "CHECK",
+          "集計区分 NOT_STARTED / IN_PROGRESS / DONE / SUSPENDED / CANCELED"
+         ],
+         [
+          "color_hex",
+          "nvarchar(7)",
+          "×",
+          "既定 #808080",
+          "バッジの色"
+         ],
+         [
+          "display_order",
+          "int",
+          "×",
+          "既定 100",
+          "表示順"
+         ],
+         [
+          "is_active",
+          "bit",
+          "×",
+          "既定 1",
+          "有効"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "t_app (市民開発アプリ台帳)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "app_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "アプリID"
+         ],
+         [
+          "app_code",
+          "nvarchar(20)",
+          "×",
+          "UQ",
+          "アプリコード (画面からの新規は APP-001 形式で採番)"
+         ],
+         [
+          "app_name",
+          "nvarchar(120)",
+          "×",
+          "",
+          "アプリ名"
+         ],
+         [
+          "description",
+          "nvarchar(1000)",
+          "○",
+          "",
+          "概要"
+         ],
+         [
+          "department_id",
+          "int",
+          "○",
+          "FK→m_department",
+          "所管部署"
+         ],
+         [
+          "owner_user_id",
+          "int",
+          "○",
+          "FK→m_user",
+          "業務オーナー"
+         ],
+         [
+          "developer_user_id",
+          "int",
+          "○",
+          "FK→m_user",
+          "主担当の市民開発者"
+         ],
+         [
+          "platform_id",
+          "int",
+          "○",
+          "FK→m_platform",
+          "プラットフォーム"
+         ],
+         [
+          "category_id",
+          "int",
+          "○",
+          "FK→m_category",
+          "アプリ自体の目的別カテゴリ"
+         ],
+         [
+          "lifecycle_status",
+          "nvarchar(12)",
+          "×",
+          "既定 PLAN / CHECK",
+          "稼働状態 PLAN / DEV / PILOT / PROD / SUSPENDED / RETIRED"
+         ],
+         [
+          "risk_level",
+          "nvarchar(6)",
+          "×",
+          "既定 LOW / CHECK",
+          "リスク区分 LOW / MID / HIGH"
+         ],
+         [
+          "user_count",
+          "int",
+          "×",
+          "既定 0 / CHECK ≧0",
+          "利用者数"
+         ],
+         [
+          "released_on",
+          "date",
+          "○",
+          "",
+          "リリース日"
+         ],
+         [
+          "last_review_on",
+          "date",
+          "○",
+          "",
+          "前回棚卸日"
+         ],
+         [
+          "next_review_on",
+          "date",
+          "○",
+          "",
+          "次回棚卸日"
+         ],
+         [
+          "is_active",
+          "bit",
+          "×",
+          "既定 1",
+          "有効 (台帳に表示する)"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "created_by",
+          "int",
+          "○",
+          "",
+          "登録者 (利用者ID)"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ],
+         [
+          "updated_by",
+          "int",
+          "○",
+          "",
+          "更新者 (利用者ID)"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "t_task (タスク)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "task_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "タスクID"
+         ],
+         [
+          "task_code",
+          "nvarchar(20)",
+          "×",
+          "UQ",
+          "タスクコード (画面からの新規は TSK-0001 形式で採番)"
+         ],
+         [
+          "app_id",
+          "int",
+          "○",
+          "FK→t_app",
+          "対象アプリ (アプリ横断は NULL)"
+         ],
+         [
+          "parent_task_id",
+          "int",
+          "○",
+          "FK→t_task / CHECK 自分以外",
+          "WBS の親タスク"
+         ],
+         [
+          "category_id",
+          "int",
+          "×",
+          "FK→m_category",
+          "目的別カテゴリ (必須)"
+         ],
+         [
+          "status_id",
+          "int",
+          "×",
+          "FK→m_status",
+          "状態"
+         ],
+         [
+          "priority",
+          "tinyint",
+          "×",
+          "既定 2 / CHECK 1-3",
+          "優先度 1:高 2:中 3:低"
+         ],
+         [
+          "title",
+          "nvarchar(120)",
+          "×",
+          "",
+          "件名"
+         ],
+         [
+          "description",
+          "nvarchar(max)",
+          "○",
+          "",
+          "内容・メモ"
+         ],
+         [
+          "assignee_user_id",
+          "int",
+          "○",
+          "FK→m_user",
+          "担当者"
+         ],
+         [
+          "requester_user_id",
+          "int",
+          "○",
+          "FK→m_user",
+          "依頼者"
+         ],
+         [
+          "planned_start_date",
+          "date",
+          "○",
+          "CHECK 開始≦終了",
+          "予定開始日"
+         ],
+         [
+          "planned_end_date",
+          "date",
+          "○",
+          "",
+          "予定終了日"
+         ],
+         [
+          "actual_start_date",
+          "date",
+          "○",
+          "CHECK 開始≦終了",
+          "実績開始日"
+         ],
+         [
+          "actual_end_date",
+          "date",
+          "○",
+          "",
+          "実績終了日"
+         ],
+         [
+          "progress_rate",
+          "int",
+          "×",
+          "既定 0 / CHECK 0-100",
+          "進捗率 (%)"
+         ],
+         [
+          "estimate_hours",
+          "decimal(9,2)",
+          "×",
+          "既定 0 / CHECK ≧0",
+          "予定工数 (h)"
+         ],
+         [
+          "actual_hours",
+          "decimal(9,2)",
+          "×",
+          "既定 0 / CHECK ≧0",
+          "実績工数 (h)"
+         ],
+         [
+          "is_milestone",
+          "bit",
+          "×",
+          "既定 0",
+          "マイルストーン"
+         ],
+         [
+          "sort_order",
+          "int",
+          "×",
+          "既定 100",
+          "表示順"
+         ],
+         [
+          "is_deleted",
+          "bit",
+          "×",
+          "既定 0",
+          "論理削除フラグ"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時 (月別の起票件数に使用)"
+         ],
+         [
+          "created_by",
+          "int",
+          "○",
+          "",
+          "登録者"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "更新日時"
+         ],
+         [
+          "updated_by",
+          "int",
+          "○",
+          "",
+          "更新者"
+         ],
+         [
+          "row_version",
+          "rowversion",
+          "×",
+          "",
+          "楽観的排他制御用"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "t_task_dependency (タスク依存関係)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "dependency_id",
+          "int IDENTITY(1,1)",
+          "×",
+          "PK",
+          "依存関係ID"
+         ],
+         [
+          "predecessor_task_id",
+          "int",
+          "×",
+          "FK→t_task / UQ(先行,後続)",
+          "先行タスク"
+         ],
+         [
+          "successor_task_id",
+          "int",
+          "×",
+          "FK→t_task / CHECK 先行と異なる",
+          "後続タスク"
+         ],
+         [
+          "dependency_type",
+          "nvarchar(2)",
+          "×",
+          "既定 FS / CHECK",
+          "種別 FS / SS / FF / SF"
+         ],
+         [
+          "lag_days",
+          "int",
+          "×",
+          "既定 0",
+          "ラグ (日)"
+         ],
+         [
+          "created_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "登録日時"
+         ],
+         [
+          "created_by",
+          "int",
+          "○",
+          "",
+          "登録者"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "t_task_comment (タスクのチャット)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "comment_id",
+          "bigint IDENTITY(1,1)",
+          "×",
+          "PK",
+          "投稿ID"
+         ],
+         [
+          "task_id",
+          "int",
+          "×",
+          "FK→t_task",
+          "対象タスク"
+         ],
+         [
+          "parent_comment_id",
+          "bigint",
+          "○",
+          "FK→t_task_comment",
+          "返信元 (画面からは使用していない)"
+         ],
+         [
+          "user_id",
+          "int",
+          "×",
+          "FK→m_user",
+          "投稿者"
+         ],
+         [
+          "body",
+          "nvarchar(max)",
+          "×",
+          "",
+          "本文 (アプリ側で4000文字以内)"
+         ],
+         [
+          "posted_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "投稿日時"
+         ],
+         [
+          "updated_at",
+          "datetime2(0)",
+          "○",
+          "",
+          "編集日時"
+         ],
+         [
+          "is_edited",
+          "bit",
+          "×",
+          "既定 0",
+          "編集済み"
+         ],
+         [
+          "is_system",
+          "bit",
+          "×",
+          "既定 0",
+          "状態変更などのシステム自動投稿"
+         ],
+         [
+          "is_deleted",
+          "bit",
+          "×",
+          "既定 0",
+          "論理削除フラグ"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "t_task_comment_read (チャットの既読位置)"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "task_id",
+          "int",
+          "×",
+          "PK / FK→t_task",
+          "タスク"
+         ],
+         [
+          "user_id",
+          "int",
+          "×",
+          "PK / FK→m_user",
+          "利用者"
+         ],
+         [
+          "last_read_comment_id",
+          "bigint",
+          "○",
+          "",
+          "最後に読んだ投稿ID"
+         ],
+         [
+          "last_read_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "既読にした日時"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      },
+      {
+       "h3": "t_task_history (タスクの変更履歴 (監査ログ))"
+      },
+      {
+       "table": {
+        "head": [
+         "列名",
+         "型",
+         "NULL",
+         "キー・既定",
+         "説明"
+        ],
+        "rows": [
+         [
+          "history_id",
+          "bigint IDENTITY(1,1)",
+          "×",
+          "PK",
+          "履歴ID"
+         ],
+         [
+          "task_id",
+          "int",
+          "×",
+          "FK→t_task",
+          "対象タスク"
+         ],
+         [
+          "operation",
+          "nvarchar(10)",
+          "×",
+          "CHECK",
+          "INSERT / UPDATE / DELETE"
+         ],
+         [
+          "field_name",
+          "nvarchar(60)",
+          "○",
+          "",
+          "変更項目 (列名)"
+         ],
+         [
+          "old_value",
+          "nvarchar(400)",
+          "○",
+          "",
+          "変更前の値"
+         ],
+         [
+          "new_value",
+          "nvarchar(400)",
+          "○",
+          "",
+          "変更後の値"
+         ],
+         [
+          "changed_at",
+          "datetime2(0)",
+          "×",
+          "既定 SYSDATETIME()",
+          "変更日時"
+         ],
+         [
+          "changed_by",
+          "int",
+          "○",
+          "FK→m_user",
+          "実施者"
+         ]
+        ],
+        "widths": [
+         "36mm",
+         "32mm",
+         "11mm",
+         "40mm",
+         "61mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "ビュー・インデックス",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "ビュー",
+         "内容"
+        ],
+        "rows": [
+         [
+          "v_task_list",
+          "t_task を カテゴリ・状態・アプリ・親タスク・担当者・依頼者・部署と結合した一覧用ビュー。チャット件数 (comment_count) と遅延日数 (delay_days: 完了・中止以外で予定終了日 < 本日なら本日−予定終了日) を算出。is_deleted = 0 のみ。"
+         ],
+         [
+          "v_app_summary",
+          "t_app に部署・プラットフォーム・カテゴリ・業務オーナー・開発担当の名称と、タスク数・完了タスク数・予定/実績工数の合計を付けたビュー。"
+         ],
+         [
+          "v_task_chat_summary",
+          "タスクごとのチャット件数と最終投稿日時。"
+         ]
+        ],
+        "widths": [
+         "40mm",
+         "140mm"
+        ]
+       }
+      },
+      {
+       "table": {
+        "head": [
+         "インデックス",
+         "対象"
+        ],
+        "rows": [
+         [
+          "IX_t_task_status",
+          "t_task(status_id) INCLUDE(planned_end_date, progress_rate)"
+         ],
+         [
+          "IX_t_task_category",
+          "t_task(category_id)"
+         ],
+         [
+          "IX_t_task_assignee",
+          "t_task(assignee_user_id)"
+         ],
+         [
+          "IX_t_task_app",
+          "t_task(app_id)"
+         ],
+         [
+          "IX_t_task_plan",
+          "t_task(planned_start_date, planned_end_date)"
+         ],
+         [
+          "IX_t_task_parent",
+          "t_task(parent_task_id)"
+         ],
+         [
+          "IX_t_dep_succ",
+          "t_task_dependency(successor_task_id)"
+         ],
+         [
+          "IX_t_comment_task",
+          "t_task_comment(task_id, posted_at)"
+         ],
+         [
+          "IX_t_hist_task",
+          "t_task_history(task_id, changed_at)"
+         ]
+        ],
+        "widths": [
+         "50mm",
+         "130mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "ER の関係",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "親",
+         "多重度",
+         "子 (列)"
+        ],
+        "rows": [
+         [
+          "m_department",
+          "1 : N",
+          "m_user (department_id) / t_app (department_id)"
+         ],
+         [
+          "m_user",
+          "1 : N",
+          "t_app (owner_user_id, developer_user_id) / t_task (assignee_user_id, requester_user_id) / t_task_comment / t_task_comment_read / t_task_history (changed_by)"
+         ],
+         [
+          "m_category",
+          "1 : N",
+          "t_task (category_id, 必須) / t_app (category_id)"
+         ],
+         [
+          "m_platform",
+          "1 : N",
+          "t_app (platform_id)"
+         ],
+         [
+          "m_status",
+          "1 : N",
+          "t_task (status_id)"
+         ],
+         [
+          "t_app",
+          "1 : N",
+          "t_task (app_id)"
+         ],
+         [
+          "t_task",
+          "1 : N",
+          "t_task (parent_task_id, 自己参照) / t_task_dependency (先行・後続) / t_task_comment / t_task_comment_read / t_task_history"
+         ],
+         [
+          "t_task_comment",
+          "1 : N",
+          "t_task_comment (parent_comment_id, 自己参照)"
+         ]
+        ],
+        "widths": [
+         "32mm",
+         "16mm",
+         "132mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "初期データ",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "区分",
+         "内容 (02_seed_master.sql、MERGE で再実行可能)"
+        ],
+        "rows": [
+         [
+          "部署",
+          "10件 (情報システム部・総務部・人事部・経理部・営業企画部・営業一部・購買部・製造部・品質保証部・カスタマーサポート部)"
+         ],
+         [
+          "目的別カテゴリ",
+          "8件 (業務効率化・自動化 / ペーパーレス・脱紙帳票 / データ可視化・分析 / 情報共有・社内連携 / 内部統制・ガバナンス / 顧客対応・営業支援 / 基幹システム連携 / 人材育成・内製化推進)"
+         ],
+         [
+          "プラットフォーム",
+          "10件 (Power Apps キャンバス・モデル駆動 / Power Automate クラウドフロー・desktop / Power BI / Copilot Studio / SharePoint リスト / Microsoft Forms / Office スクリプト・Excel VBA / kintone)"
+         ],
+         [
+          "状態",
+          "8件 (未着手 / 要件定義 / 開発中 / テスト中 / レビュー待ち / リリース済 / 保留 / 中止)。status_kind で5区分に正規化"
+         ],
+         [
+          "利用者",
+          "15件 (admin・yamada・sato・suzuki など)。初期パスワードは全員共通 (値は本書では伏せる)"
+         ]
+        ],
+        "widths": [
+         "32mm",
+         "148mm"
+        ]
+       }
+      },
+      {
+       "p": "03_seed_demo.sql は明細系テーブル (t_app 以降) を全件削除し、実行年の1月1日と実行日を基準に相対日付でアプリ12件・タスク・依存関係・チャットを作り直す (IDENTITY は 1 から再採番)。"
+      }
+     ]
+    },
+    {
+     "title": "ファイル形式と保存先",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "ファイル",
+         "形式",
+         "保存先"
+        ],
+        "rows": [
+         [
+          "appsettings.json",
+          "JSON (ConnectionStrings.CitizenDevMgmt / Application.OrganizationName / Application.ChatRefreshSeconds)。コメント・末尾カンマ可",
+          "実行ファイルと同じフォルダー"
+         ],
+         [
+          "CSV (タスク一覧・月別・台帳)",
+          "UTF-8 BOM 付き、カンマ区切り。カンマ・引用符・改行を含む値は二重引用符で囲み、引用符は二重化",
+          "利用者が保存ダイアログで指定"
+         ],
+         [
+          "db/*.sql",
+          "UTF-8 BOM 付き・CRLF (sqlcmd の文字化け対策)",
+          "db フォルダー"
+         ]
+        ],
+        "widths": [
+         "40mm",
+         "90mm",
+         "50mm"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "外部インターフェース",
+   "sections": [
+    {
+     "title": "データベース接続",
+     "blocks": [
+      {
+       "ul": [
+        "Microsoft.Data.SqlClient で SQL Server に直接接続する (Windows 認証、TrustServerCertificate=True、Encrypt=False、Application Name=CitizenDevMgmt)。",
+        "コマンドタイムアウト 60 秒。全 SQL は名前付きパラメータを使う。",
+        "Web API・外部サイト・外部サービスとの連携はない。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "コマンドライン",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "コマンド",
+         "内容"
+        ],
+        "rows": [
+         [
+          "CitizenDevMgmt.App.exe",
+          "引数なし。設定を読み、ログイン画面を表示する"
+         ],
+         [
+          "build\\setup-database.ps1 [-Server .\\SQLEXPRESS] [-DatabaseName CitizenDevMgmtDb] [-SkipDemoData]",
+          "SQL を正規化してから 01→02→(03) を sqlcmd -E -C -b で実行する (:setvar の DB 名を一時コピー上で置換)"
+         ],
+         [
+          "build\\normalize-sql-encoding.ps1",
+          "db/*.sql を UTF-8 BOM + CRLF に変換する"
+         ],
+         [
+          "dotnet run --project tools\\CitizenDevMgmt.UiSmoke -- [出力フォルダー]",
+          "yamada でログインした状態で全画面を描画し PNG と smoke-result.txt を出力。例外があれば終了コード 1、DB 接続失敗 2、ログイン失敗 3"
+         ],
+         [
+          "dotnet test tests\\CitizenDevMgmt.Tests",
+          "テストを実行する"
+         ]
+        ],
+        "widths": [
+         "80mm",
+         "100mm"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "処理仕様",
+   "sections": [
+    {
+     "title": "値の正規化 (TaskValidator.Normalize)",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "状態区分",
+         "補正"
+        ],
+        "rows": [
+         [
+          "完了",
+          "進捗=100、実績終了日が空なら基準日、実績開始日が空なら予定開始日 (なければ実績終了日)"
+         ],
+         [
+          "未着手",
+          "進捗=0、実績開始日・実績終了日をクリア"
+         ],
+         [
+          "進行中",
+          "実績終了日をクリア、進捗が100以上なら99"
+         ],
+         [
+          "共通",
+          "件名・コードの前後空白を除去。マイルストーンは予定終了日=予定開始日"
+         ]
+        ],
+        "widths": [
+         "30mm",
+         "150mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "遅延・集計の判定",
+     "blocks": [
+      {
+       "ul": [
+        "遅延日数: 完了・中止以外で予定終了日 < 本日なら (本日 − 予定終了日)、それ以外 0 (v_task_list と ScheduleAnalyzer.CalculateDelayDays)。",
+        "サマリ行の除外: 子タスクを持つタスクは件数・工数の集計から除く (MonthlyReportBuilder.DetailTasks と SQL の NOT EXISTS)。",
+        "月別の起票=created_at の月、着手=実績開始日の月、完了=実績終了日の月 (実績工数もその月に計上)。",
+        "月末仕掛: 評価日 (過去月は月末、当月は基準日) までに着手し、評価日時点で未完了かつ中止以外。月末遅延: 予定終了日 ≦ 評価日で評価日時点未完了かつ中止以外。基準日より後に始まる月は集計しない (画面は「－」)。",
+        "予定工数の按分: 予定工数 × (その月と予定期間の重なり日数 ÷ 予定期間日数)、小数2桁で丸め、月合計は1桁。",
+        "カテゴリ×月: 予定開始日 (なければ作成日) の月で数える。完了率=完了数÷件数。",
+        "ダッシュボードの「7日以内が期限」: 未完了で予定終了日が本日〜7日後。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "親タスクの再集計 (TaskRepository.RecalculateParent)",
+     "blocks": [
+      {
+       "p": "子タスク (削除除く) から、予定開始=最小、予定終了=最大、実績開始=最小、実績終了=全子が完了なら最大 (未完了があれば NULL)、工数=合計、進捗=予定工数で加重平均 (予定工数合計0なら単純平均) を求めて親を更新する。子の登録・更新・削除のたびに実行する。"
+      }
+     ]
+    },
+    {
+     "title": "依存関係",
+     "blocks": [
+      {
+       "ul": [
+        "循環検出 (WouldCreateCycle): 既存の依存を先行→後続のグラフにし、追加する後続から辿って先行に到達すれば循環とする (深さ優先)。",
+        "日程の矛盾 (FindDependencyIssues): FS は後続の予定開始 < 先行の予定終了+ラグ、SS は後続の予定開始 < 先行の予定開始+ラグ、FF は後続の予定終了 < 先行の予定終了+ラグをエラーとする。FS で先行が未完了なのに後続が着手済みなら警告。ガントのフッターにはエラーの件数を出す。",
+        "進捗の健全性 (EvaluateProgressHealth): 経過日数比から期待進捗を求め、20ポイント以上遅れていれば警告、予定終了後に未完了ならエラー (画面からは未使用)。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "ガントの座標計算 (GanttLayout)",
+     "blocks": [
+      {
+       "ul": [
+        "行: 親を持たないタスクをアプリコード順 (アプリ横断は最後)→表示順→ID で並べ、各親の直後に子を字下げ1で続ける。親が表示対象外の子も末尾に出す。行の高さ 26px。",
+        "表示範囲: 全タスクの予定・実績日と本日の最小〜最大に、日 3日・週 7日・月 15日の余白を付け、月初〜月末に丸める。",
+        "1日あたりの幅: 日 26px・週 8px・月 3px。マイルストーンの幅は 1日分と行高の6割の大きい方。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "状態遷移",
+     "blocks": [
+      {
+       "p": "状態は自由に変更できる (遷移の制限はない)。状態の区分に応じて正規化が働き、変更時はチャットへ自動投稿される。区分の対応: 未着手=未着手、要件定義・開発中・テスト中・レビュー待ち=進行中、リリース済=完了、保留=保留、中止=中止。"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "非機能",
+   "sections": [
+    {
+     "title": "セキュリティ",
+     "blocks": [
+      {
+       "ul": [
+        "認証はアプリ内のパスワード認証 (SHA-256 + ソルト、ソルトはログインIDから決まる固定値)。比較は CryptographicOperations.FixedTimeEquals。ローカル検証用の簡易実装である。",
+        "権限はサービス層 (TaskService・CommentService) と画面の両方で確認する。アプリ台帳とマスタの保存は画面側で確認する。",
+        "SQL はすべてパラメータ化し、文字列連結で値を埋め込まない。",
+        "接続先表示 (DescribeTarget) はサーバー名と DB 名だけを出し、資格情報を含めない。",
+        "デモデータの初期パスワードは全員共通 (値は本書では伏せる)。実運用前に変更が必要。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "排他・整合性",
+     "blocks": [
+      {
+       "ul": [
+        "タスク更新は rowversion による楽観的排他。アプリ・マスタ・チャットは後勝ち。",
+        "削除はタスク・投稿とも論理削除。",
+        "CHECK・UNIQUE・FK 制約で DB 側でも整合性を担保する。"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "性能・可用性・ログ",
+     "blocks": [
+      {
+       "ul": [
+        "画面切り替え時に表示中の View だけを読み直し、他の View は次回表示時に読み直す。マスタ (カテゴリ・状態・利用者・部署・プラットフォーム) はメモリにキャッシュする。",
+        "SQL Server Express の AUTO_CLOSE を OFF にして起動の遅れを防ぐ。",
+        "アプリのログファイル出力はない。エラーはメッセージボックスと状態バーに表示する。変更の監査は t_task_history に残る。",
+        "チャットの自動更新で発生した例外は利用者に通知しない。"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "設定",
+   "sections": [
+    {
+     "title": "設定項目",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "項目",
+         "既定値",
+         "説明"
+        ],
+        "rows": [
+         [
+          "環境変数 CITIZENDEV_CONNECTION",
+          "なし",
+          "設定されていれば接続文字列として最優先"
+         ],
+         [
+          "ConnectionStrings:CitizenDevMgmt",
+          "Server=.\\SQLEXPRESS;Database=CitizenDevMgmtDb;Trusted_Connection=True;TrustServerCertificate=True;Encrypt=False;Application Name=CitizenDevMgmt;",
+          "接続文字列 (Windows 認証のため資格情報は含まない)"
+         ],
+         [
+          "Application:OrganizationName",
+          "市民開発推進事務局",
+          "メイン画面のタイトルに表示"
+         ],
+         [
+          "Application:ChatRefreshSeconds",
+          "30",
+          "チャット自動更新の間隔 (秒)。0以下で無効"
+         ]
+        ],
+        "widths": [
+         "50mm",
+         "75mm",
+         "55mm"
+        ]
+       }
+      },
+      {
+       "p": "appsettings.json が無い場合は既定値を使う。読み込みに失敗した場合は起動時にエラーを表示して終了する。"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "ビルド・配置・運用",
+   "sections": [
+    {
+     "title": "手順",
+     "blocks": [
+      {
+       "ul": [
+        "DB 構築: pwsh -File build\\setup-database.ps1 (sqlcmd が必要)。",
+        "ビルド・起動: dotnet build CitizenDevMgmt.slnx / dotnet run --project src\\CitizenDevMgmt.App。インストーラーは無い。",
+        "配置: 出力フォルダー (CitizenDevMgmt.App.exe と DLL・appsettings.json) を配布し、各 PC で .NET 10 Desktop Runtime を用意する。",
+        "バックアップ: 専用の仕組みは無い。SQL Server の標準機能で CitizenDevMgmtDb をバックアップする (復旧モデル SIMPLE)。",
+        "注意: 03_seed_demo.sql を再実行すると明細データは作り直される。db/*.sql は BOM 付き UTF-8 で保存する。"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "テスト",
+   "sections": [
+    {
+     "title": "テストの種類と件数",
+     "blocks": [
+      {
+       "p": "dotnet test tests\\CitizenDevMgmt.Tests で実行する。件数はソースの [Fact] と [Theory] の InlineData を数えたもの (合計 182、うち DB 結合 81)。"
+      },
+      {
+       "table": {
+        "head": [
+         "ファイル (クラス)",
+         "種類",
+         "件数",
+         "内容"
+        ],
+        "rows": [
+         [
+          "TaskValidatorTests",
+          "単体",
+          "17",
+          "必須・日付前後・完了時の必須・正規化"
+         ],
+         [
+          "ScheduleAnalyzerTests",
+          "単体",
+          "18",
+          "循環検出、FS/SS/FF の矛盾、遅延日数、進捗健全性"
+         ],
+         [
+          "GanttLayoutTests",
+          "単体",
+          "18",
+          "行の並び・表示範囲・座標・バー幅・マイルストーン・目盛り"
+         ],
+         [
+          "MonthlyReportBuilderTests",
+          "単体",
+          "16",
+          "起票・着手・完了、月末仕掛/遅延、当月と将来月、按分、カテゴリ×月"
+         ],
+         [
+          "CoreUtilityTests (CsvExporter / AuthHash / EnumMap / AppConfig / HistoryDiff)",
+          "単体",
+          "32",
+          "CSV・ハッシュ・区分変換・設定ファイル・履歴差分"
+         ],
+         [
+          "Database/TaskDatabaseTests (Task / TaskSearch / Dependency)",
+          "DB 結合",
+          "31",
+          "CRUD・履歴・競合検出・検索条件・依存関係"
+         ],
+         [
+          "Database/ChatAndReportTests (Chat / Auth / Report / AppLedger / Master)",
+          "DB 結合",
+          "37",
+          "チャットと未読・認証・集計・台帳・マスタ"
+         ],
+         [
+          "Database/DemoDataScriptTests",
+          "DB 結合",
+          "13",
+          "3本の SQL を専用 DB に流し、デモデータで集計が成立するか"
+         ]
+        ],
+        "widths": [
+         "70mm",
+         "18mm",
+         "12mm",
+         "80mm"
+        ]
+       }
+      },
+      {
+       "p": "DB 結合テストは CitizenDevMgmtDb_Test / CitizenDevMgmtDb_Demo_Test を作成して db/*.sql をそのまま流す。SQL Server に接続できない環境では失敗する。画面は tools/CitizenDevMgmt.UiSmoke で全画面の描画を確認する。本書の作成時にはテストを実行していない。"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "制約事項・既知の課題",
+   "sections": [
+    {
+     "title": "一覧",
+     "blocks": [
+      {
+       "ul": [
+        "認証はアプリ内の簡易パスワード認証であり、ソルトはログインIDから決まる。パスワード変更の画面が無い。",
+        "チャットの添付・メンション・通知は未実装。ガントのドラッグ編集は未対応。",
+        "楽観的排他はタスク更新のみ。アプリ・マスタは後勝ち。",
+        "ダッシュボードの「対応が必要なタスク」は検索条件 ExcludeParents (parent_task_id IS NOT NULL) を使うため、親を持たないトップレベルのタスクは表示されない。",
+        "遅延日数はビュー (GETDATE) と画面の基準日 (PC の日付) で別に計算する箇所がある。",
+        "本書の撮影条件 (タスク詳細 1280×820) では、タスク詳細の右側タブ下部 (チャットの送信欄、依存関係の「先行タスクを追加」「削除」ボタン) が下部のボタン帯に一部隠れて表示された。",
+        "メイン画面 1600×1000 では、ダッシュボードの8枚目の KPI が右端で切れ、月別開発状況の注記文が途中で切れて表示された。",
+        "TaskService.UpdateProgress、AuthService.ChangePassword、ScheduleAnalyzer.EvaluateProgressHealth は画面から呼ばれていない。"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "付録",
+   "appendix": true,
+   "sections": [
+    {
+     "title": "ソースファイル一覧",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "ファイル",
+         "役割"
+        ],
+        "rows": [
+         [
+          "Program.cs (App)",
+          "起動。設定読込・接続確認・ログイン・メイン画面"
+         ],
+         [
+          "UiTheme.cs",
+          "色・フォント・カード・ボタン・グリッド・バッジ"
+         ],
+         [
+          "Forms/LoginForm.cs",
+          "ログイン画面"
+         ],
+         [
+          "Forms/MainForm.cs",
+          "メイン画面・ナビゲーション"
+         ],
+         [
+          "Forms/TaskEditForm.cs",
+          "タスク詳細・ComboItem・SelectTaskDialog"
+         ],
+         [
+          "Forms/AppEditForm.cs",
+          "アプリ編集"
+         ],
+         [
+          "Forms/MasterEditForms.cs",
+          "カテゴリ編集・利用者編集"
+         ],
+         [
+          "Views/WorkspaceView.cs",
+          "機能画面の基底"
+         ],
+         [
+          "Views/DashboardView.cs ほか5本",
+          "各機能画面"
+         ],
+         [
+          "Controls/GanttChartControl.cs",
+          "ガントの描画・スクロール・ツールチップ"
+         ],
+         [
+          "Controls/ChatPanel.cs",
+          "チャット・吹き出し・TextInputDialog"
+         ],
+         [
+          "Controls/KpiTile.cs / CategoryBarChart.cs / MonthlyBarChart.cs",
+          "KPI タイル・横棒・縦棒+折れ線"
+         ],
+         [
+          "Core/Data/AppConfig.cs",
+          "設定の読み込み"
+         ],
+         [
+          "Core/Data/SqlDatabase.cs",
+          "接続・SQL 実行・トランザクション・読取補助"
+         ],
+         [
+          "Core/Models/*.cs",
+          "マスタ・タスク・集計のモデル、区分の変換 (EnumMap)"
+         ],
+         [
+          "Core/Repositories/Task・App・Comment・History・Master・Report",
+          "各テーブルの SQL"
+         ],
+         [
+          "Core/Services/AppServices.cs",
+          "サービスの組み立て・キャッシュ・月別集計の呼び出し"
+         ],
+         [
+          "Core/Services/TaskService・TaskValidator・CommentService・AuthService",
+          "業務ルール"
+         ],
+         [
+          "Core/Services/ScheduleAnalyzer・GanttLayout・MonthlyReportBuilder・CsvExporter",
+          "計算・出力"
+         ],
+         [
+          "tools/CitizenDevMgmt.UiSmoke/Program.cs",
+          "画面描画の検証ツール"
+         ]
+        ],
+        "widths": [
+         "85mm",
+         "95mm"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "title": "区分値一覧",
+     "blocks": [
+      {
+       "table": {
+        "head": [
+         "区分",
+         "コード → 表示名"
+        ],
+        "rows": [
+         [
+          "役割",
+          "ADMIN システム管理者 / PM 推進事務局 / DEV 市民開発者 / REVIEWER レビュア / VIEWER 閲覧のみ"
+         ],
+         [
+          "状態区分",
+          "NOT_STARTED 未着手 / IN_PROGRESS 進行中 / DONE 完了 / SUSPENDED 保留 / CANCELED 中止"
+         ],
+         [
+          "稼働状態",
+          "PLAN 企画 / DEV 開発中 / PILOT 試行 / PROD 本番稼働 / SUSPENDED 一時停止 / RETIRED 廃止"
+         ],
+         [
+          "リスク",
+          "LOW 低 / MID 中 / HIGH 高"
+         ],
+         [
+          "優先度",
+          "1 高 / 2 中 / 3 低"
+         ],
+         [
+          "依存種別",
+          "FS 終了→開始 / SS 開始→開始 / FF 終了→終了 / SF 開始→終了"
+         ],
+         [
+          "履歴の操作",
+          "INSERT 登録 / UPDATE 更新 / DELETE 削除"
+         ]
+        ],
+        "widths": [
+         "30mm",
+         "150mm"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
